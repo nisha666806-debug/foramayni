@@ -1,83 +1,74 @@
-const CACHE_NAME = 'kafe-ayni-shell-2026-10-09-V1';
-
-const APP_SHELL = [
+const CACHE_NAME = 'foramayni-2026-11-28-V104-AYNI';
+const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './version.json',
-  './logo.png',
   './icon-192.png',
   './icon-512.png',
-  './favicon.png',
-  './apple-touch-icon.png'
+  './logo.png',
+  './favicon.png'
 ];
 
-self.addEventListener('install', event => {
+self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(APP_SHELL))
-      .then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then((cache) => {
+      return cache.addAll(CORE_ASSETS).catch(() => {});
+    })
+  );
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) => {
+      return Promise.all(
+        keys.map((key) => {
+          if (key !== CACHE_NAME) {
+            return caches.delete(key);
+          }
+        })
+      );
+    }).then(() => self.clients.claim())
   );
 });
 
-self.addEventListener('activate', event => {
-  event.waitUntil(
-    caches.keys()
-      .then(keys => Promise.all(
-        keys
-          .filter(key => key !== CACHE_NAME)
-          .map(key => caches.delete(key))
-      ))
-      .then(() => self.clients.claim())
-  );
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
-self.addEventListener('fetch', event => {
-  if (event.request.method !== 'GET') return;
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
 
-  const url = new URL(event.request.url);
-
-  // Firebase / Firestore data NEVER cached
+  const url = new URL(req.url);
   if (
+    url.hostname.includes('firestore.googleapis.com') ||
+    url.hostname.includes('firebase') ||
     url.hostname.includes('googleapis.com') ||
-    url.hostname.includes('firebaseio.com') ||
-    url.hostname.includes('firebaseapp.com') ||
-    url.hostname.includes('firestore.googleapis.com')
+    url.pathname.endsWith('version.json')
   ) {
     return;
   }
 
-  // version.json ва sw.js ҳамеша аз сервер гирифта мешаванд
-  if (
-    url.pathname.endsWith('/version.json') ||
-    url.pathname.endsWith('/sw.js')
-  ) {
-    event.respondWith(
-      fetch(event.request, {
-        cache: 'no-store'
-      })
-    );
-    return;
-  }
-
-  // Network first + cache fallback
+  // Always network-first (no-store) for HTML and same-origin assets so updates appear immediately
   event.respondWith(
-    fetch(event.request)
-      .then(response => {
-        if (response && response.ok) {
-          const copy = response.clone();
-
-          caches.open(CACHE_NAME)
-            .then(cache => {
-              cache.put(event.request, copy);
-            })
-            .catch(() => {});
+    fetch(req, { cache: 'no-store' })
+      .then((networkRes) => {
+        if (networkRes && networkRes.status === 200 && networkRes.type === 'basic') {
+          const copy = networkRes.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
         }
-
-        return response;
+        return networkRes;
       })
       .catch(() => {
-        return caches.match(event.request);
+        return caches.match(req).then((cachedRes) => {
+          if (cachedRes) return cachedRes;
+          if (req.mode === 'navigate') {
+            return caches.match('./index.html') || caches.match('./');
+          }
+        });
       })
   );
 });
